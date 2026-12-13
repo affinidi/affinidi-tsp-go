@@ -197,6 +197,10 @@ type PAD struct {
 
 // Referral is the Referral_Field of an invite: a new VID introduced over an
 // existing relationship, with that VID's own signature over the invite.
+//
+// Open does not verify Signature: until VerifyReferral passes against the
+// introduced VID's resolved identity, a Referral is only the sender's claim.
+// Endpoint.Receive verifies it before it reports the invite.
 type Referral struct {
 	VID string
 	// Signature is a 64-byte Ed25519 or 3309-byte ML-DSA-65 signature. On Pack,
@@ -211,7 +215,8 @@ type RFI struct {
 	// ReplyPath is the route for the accept; empty for a direct reply.
 	ReplyPath []string
 	// Referral, when non-nil, introduces a new VID (parallel relationship
-	// forming).
+	// forming). After Open it is unverified: call VerifyReferral before acting
+	// on it.
 	Referral *Referral
 	// Digest is the invite's own SAID. Computed by Pack and verified by Open;
 	// ignored on input.

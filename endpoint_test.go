@@ -1,6 +1,7 @@
 package tsp
 
 import (
+	"bytes"
 	"context"
 	"testing"
 )
@@ -217,4 +218,75 @@ func TestEndpointReceiverAndSenderChecks(t *testing.T) {
 	}
 	_, err = n.epBob.Receive(n.ctx, fromCarol.Message)
 	expectKind(t, err, KindSender)
+}
+
+// An invite carrying a referral is reported only once the introduced VID has
+// been resolved and its Signature_new checked; otherwise it is refused and the
+// relationship state is left unchanged.
+func TestEndpointReceiveVerifiesReferral(t *testing.T) {
+	alice, bob := classicPair(t)
+	unknown := genID(t, "did:example:alice-unknown", SigKeyEd25519, EncKeyX25519)
+	for _, introduced := range []*PrivateIdentity{
+		genID(t, "did:example:alice-2", SigKeyEd25519, EncKeyX25519),
+		genID(t, "did:example:alice-pq", SigKeyMLDSA65, EncKeyMLKEM768X25519),
+	} {
+		rb, err := NewStaticResolver(alice.Public(), introduced.Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		receive := func(rfi *RFI, opts *PackOptions) (*Endpoint, *Event, error) {
+			t.Helper()
+			ep := NewEndpoint(rb)
+			if err := ep.AddIdentity(bob); err != nil {
+				t.Fatal(err)
+			}
+			packed, err := Pack(alice, bob.Public(), rfi, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, err := ep.Receive(ctx, packed.Message)
+			return ep, ev, err
+		}
+		unchanged := func(ep *Endpoint) {
+			t.Helper()
+			r, err := ep.State(ctx, bob.VID, alice.VID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.State != StateNone {
+				t.Fatalf("%s: refused invite changed the state to %v", introduced.VID, r.State)
+			}
+		}
+
+		// Signed by the introduced VID: reported.
+		_, ev, err := receive(&RFI{Referral: &Referral{VID: introduced.VID}}, &PackOptions{ReferralSigner: introduced})
+		if err != nil {
+			t.Fatalf("%s: signed referral refused: %v", introduced.VID, err)
+		}
+		if ev.Kind != EventInvite || ev.Message.Payload.(*RFI).Referral.VID != introduced.VID {
+			t.Fatalf("%s: event %v", introduced.VID, ev.Kind)
+		}
+
+		// Bytes the introduced VID never signed: refused.
+		sigLen := 64
+		if introduced.SigKeyType == SigKeyMLDSA65 {
+			sigLen = 3309
+		}
+		ep, _, err := receive(&RFI{Referral: &Referral{VID: introduced.VID, Signature: bytes.Repeat([]byte{3}, sigLen)}}, nil)
+		expectKind(t, err, KindSignature)
+		unchanged(ep)
+
+		// The sender names a VID it does not control and signs with its own key:
+		// refused against the introduced VID's resolved key.
+		impostor := genID(t, introduced.VID, introduced.SigKeyType, introduced.EncKeyType)
+		ep, _, err = receive(&RFI{Referral: &Referral{VID: introduced.VID}}, &PackOptions{ReferralSigner: impostor})
+		expectKind(t, err, KindSignature)
+		unchanged(ep)
+
+		// The introduced VID does not resolve: refused, fail closed.
+		ep, _, err = receive(&RFI{Referral: &Referral{VID: unknown.VID}}, &PackOptions{ReferralSigner: unknown})
+		expectKind(t, err, KindSender)
+		unchanged(ep)
+	}
 }

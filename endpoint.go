@@ -268,6 +268,11 @@ type Event struct {
 // cancel must name a digest of an existing relationship; application data is
 // accepted only over a bidirectional relationship. A refused message is an
 // error of kind KindRelationship and leaves the state unchanged.
+//
+// An invite that carries a Referral is reported only after the introduced VID
+// is resolved and VerifyReferral passes. If it cannot be resolved (KindSender)
+// or did not sign the invite (KindSignature), the invite is refused and the
+// state is left unchanged.
 func (e *Endpoint) Receive(ctx context.Context, msg []byte) (*Event, error) {
 	env, err := Peek(msg)
 	if err != nil {
@@ -295,6 +300,19 @@ func (e *Endpoint) Receive(ctx context.Context, msg []byte) (*Event, error) {
 
 	switch p := m.Payload.(type) {
 	case *RFI:
+		if p.Referral != nil {
+			// An invite introducing a new VID carries that VID's own signature
+			// (Signature_new). Open does not check it, so check it here, before
+			// the invite changes any state: an event never carries a referral
+			// the introduced VID did not sign.
+			introduced, err := e.remote(ctx, p.Referral.VID)
+			if err != nil {
+				return nil, err
+			}
+			if err := VerifyReferral(m, introduced); err != nil {
+				return nil, err
+			}
+		}
 		ev.Kind = EventInvite
 		d := p.Digest
 		ev.Digest = &d

@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `Endpoint.Receive` now checks the `Signature_new` of an invite that carries a
+  `Referral` before it reports the invite or changes any state. It resolves the
+  introduced VID and calls `VerifyReferral`; if the VID cannot be resolved
+  (`KindSender`) or did not sign the invite (`KindSignature`), the invite is
+  refused and the state is left unchanged. `Open` still returns the referral
+  unverified; the `Referral` type and field now say so.
+
 ## [0.2.0] — TSP 1.0
 
 **Breaking on the wire and in behaviour.** Moves to the released TSP 1.0
